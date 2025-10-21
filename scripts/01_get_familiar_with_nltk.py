@@ -1,28 +1,28 @@
 from pathlib import Path
 
 from src.preprocessing import (
-    read_text,  # Read data/climate_science.txt as a single string
-    build_stopword_set,  # Build an english stopword set (+ optional extras)
-    tokenize_words_clean,  # Tokenize words and clean punctuation/stopwords
-    split_sentences,  # Split raw text into sentences
-    preview_tokens,  # Build a short preview string for tokens
+    read_text,
+    build_stopword_set,
+    tokenize_words_clean,
+    split_sentences,
+    preview_tokens,
 )
 
 
 def main() -> None:
-    # Resolve path to the input text
+    # Resolve path to the data file relative to this script
     data_path = Path(__file__).resolve().parents[1] / "data" / "climate_science.txt"
 
-    # Read raw text from disk
+    # Read the raw input text
     raw_text = read_text(data_path)
 
-    # Define a few extra stopwords (domain fillers / abbreviations), optional
-    extra_stops = {"e.g.", "etc.", "figure", "also"}
+    # Define a small set of extra stopwords; adjust freely for your domain
+    extra_stop = {"e.g.", "etc.", "figure", "also"}
 
-    # Build the stopword set for english (merged with extras)
-    stops = build_stopword_set(language="english", extra=extra_stops)
+    # Build the stopword set (english + extras)
+    stops = build_stopword_set(language="english", extra=extra_stop)
 
-    # Produce clean, lowercased tokens; keep hyphenated words like 'climate-related'
+    # Tokenize and clean the text
     tokens = tokenize_words_clean(
         text=raw_text,
         language="english",
@@ -30,12 +30,17 @@ def main() -> None:
         keep_hyphens=True,
     )
 
-    # Split the original (raw) text into sentences
+    # Split the raw text into sentences (needed later for scoring)
     sentences = split_sentences(raw_text, language="english")
 
-    # Print a small tokens preview + total sentence count
+    # Print token preview and sentence diagnostics
     print(preview_tokens(tokens, limit=30))
     print(f"Detected {len(sentences)} sentences.")
+
+    # Print a couple of sample sentences for sanity-check
+    if sentences:
+        print(f"First sentence: {sentences[0]}")
+        print(f"Last sentence:  {sentences[-1]}")
 
 
 if __name__ == "__main__":
