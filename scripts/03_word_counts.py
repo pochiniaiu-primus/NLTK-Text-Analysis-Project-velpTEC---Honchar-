@@ -1,44 +1,51 @@
 from pathlib import Path
 
-# Import our tokenization pipeline
 from src.tokenization import TokenizationConfig, tokenize_with_config
-
-# Import frequency helpers
-from src.frequencies import count_frequencies, top_n, format_top
-
-# Import text reader
 from src.preprocessing import read_text
+from src.frequencies import (
+    count_frequencies,
+    relative_frequencies,
+    to_rows,
+    save_csv,
+    format_top_with_rel,
+)
 
 
 def main() -> None:
-    # Resolve path to the data file
+    # Resolve data path and output path
     data_path = Path(__file__).resolve().parents[1] / "data" / "climate_science.txt"
+    out_csv = Path(__file__).resolve().parents[1] / "outputs" / "word_counts.csv"
 
-    # Read the full text
+    # Read text
     text = read_text(data_path)
 
-    # Define a tokenization configuration suitable for scientific prose
+    # Tokenization settings (same as v1)
     cfg = TokenizationConfig(
         language="english",
         extra_stop={"e.g.", "etc.", "figure", "also"},
-        keep_hyphens=True,  # keep 'climate-related'
-        strip_poss=True,  # strip "'s"
-        keep_numbers=False,  # drop pure numbers for cleaner vocab
-        min_len=3,  # ignore tiny fragments
-        allow_alphanum=True,  # allow tokens like 'co2'
+        keep_hyphens=True,
+        strip_poss=True,
+        keep_numbers=False,
+        min_len=3,
+        allow_alphanum=True,
     )
 
-    # Tokenize according to config
+    # Tokenize and count
     tokens = tokenize_with_config(text, cfg)
-
-    # Count raw frequencies
     counter = count_frequencies(tokens)
 
-    # Pick Top-N rows
-    rows = top_n(counter, n=20)
+    # Compute relative shares
+    rel_map = relative_frequencies(counter)
 
-    # Print a compact, aligned table
-    print(format_top(rows))
+    # Build combined rows (token, count, relative)
+    rows = to_rows(counter, rel_map)
+
+    # Save to CSV
+    save_csv(rows, out_csv)
+
+    # Print top-N with percentages
+    print(format_top_with_rel(rows, n=20))
+    print(f"\nSaved full table to: {out_csv}")
 
 
 if __name__ == "__main__":
