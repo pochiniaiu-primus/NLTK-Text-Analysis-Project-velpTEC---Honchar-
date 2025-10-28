@@ -1,27 +1,19 @@
-from typing import List, Tuple
+from dataclasses import dataclass
+from typing import List, Tuple, Optional, Literal, Dict
 from pathlib import Path
-import csv
-
 from collections import Counter
+import csv
 
 
 # Build a Counter (token -> frequency) from a list of tokens
 def count_frequencies(tokens: List[str]) -> Counter:
-    """
-    Count raw frequencies of tokens.
-    """
-    # Create a Counter that maps each token to its occurrence count
+    """Count raw frequencies of tokens."""
     return Counter(tokens)
 
 
 # Return top-N pairs sorted by frequency desc and token asc as tie-breaker
 def top_n(counter: Counter, n: int = 20) -> List[Tuple[str, int]]:
-    """
-    Get the top-N (token, count) rows sorted by:
-    - primary: count descending
-    - secondary: token ascending (stable tie-break)
-    """
-    # Convert counter to list of (token, count) tuples
+    """Top-N sorted by count desc, token asc."""
     items = list(counter.items())
     # Sort by (-count, token) to get desired order
     items.sort(key=lambda kv: (-kv[1], kv[0]))
@@ -29,12 +21,8 @@ def top_n(counter: Counter, n: int = 20) -> List[Tuple[str, int]]:
     return items[:n]
 
 
-# Build a simple, aligned string table for console output
 def format_top(rows: List[Tuple[str, int]]) -> str:
-    """
-    Format a list of (token, count) into a fixed-width console table.
-    """
-    # Decide column widths based on content
+    """Fixed-width console table for (token, count)."""
     max_tok = max((len(tok) for tok, _ in rows), default=5)
     # Create header
     lines = [f"{'token'.ljust(max_tok)} | count", "-" * (max_tok + 9)]
@@ -45,21 +33,14 @@ def format_top(rows: List[Tuple[str, int]]) -> str:
     return "\n".join(lines)
 
 
-# Compute relative frequency per token (count / total)
-def relative_frequencies(counter: Counter) -> dict[str, float]:
-    """
-    Return a mapping token -> relative proportion (0..1).
-    """
+def relative_frequencies(counter: Counter) -> Dict[str, float]:
+    """Proportions by total count (sum to 1.0)."""
     total = sum(counter.values()) or 1
     return {tok: cnt / total for tok, cnt in counter.items()}
 
 
-# Convert to unified rows with absolute and relative
-def to_rows(counter: Counter, rel_map: dict[str, float]) -> List[Tuple[str, int, float]]:
-    """
-    Combine absolute and relative counts into tuples for export/printing.
-    Sorted by count desc, token asc.
-    """
+def to_rows(counter: Counter, rel_map: Dict[str, float]) -> List[Tuple[str, int, float]]:
+    """Combine absolute and relative values, sorted consistently."""
     rows = [(tok, counter[tok], rel_map.get(tok, 0.0)) for tok in counter]
     rows.sort(key=lambda r: (-r[1], r[0]))
     return rows
@@ -67,9 +48,7 @@ def to_rows(counter: Counter, rel_map: dict[str, float]) -> List[Tuple[str, int,
 
 # Save rows to CSV with header
 def save_csv(rows: List[Tuple[str, int, float]], path: Path) -> None:
-    """
-    Save (token, count, rel) to CSV at the given path.
-    """
+    """Save (token, count, relative) to CSV."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
@@ -80,9 +59,7 @@ def save_csv(rows: List[Tuple[str, int, float]], path: Path) -> None:
 
 # Pretty table with percentages
 def format_top_with_rel(rows: List[Tuple[str, int, float]], n: int = 20) -> str:
-    """
-    Format top-N with count and percentage (e.g., 3.45%).
-    """
+    """Top-N with count and percentage string."""
     top = rows[:n]
     max_tok = max((len(tok) for tok, _, _ in top), default=5)
     lines = [f"{'token'.ljust(max_tok)} | count | share", "-" * (max_tok + 18)]
@@ -90,3 +67,70 @@ def format_top_with_rel(rows: List[Tuple[str, int, float]], n: int = 20) -> str:
         percent = f"{rel * 100:5.2f}%"
         lines.append(f"{tok.ljust(max_tok)} | {str(cnt).rjust(5)} | {percent}")
     return "\n".join(lines)
+
+
+def safe_lemmatize(tokens: List[str], language: str = "english") -> List[str]:
+    """Best-effort lemmatization (WordNet); if unavailable, return tokens unchanged."""
+    try:
+        import nltk
+        from nltk.stem import WordNetLemmatizer
+        try:
+            nltk.data.find("corpora/wordnet")
+        except LookupError:
+            nltk.download("wordnet", quiet=True)
+            nltk.download("omw-1.4", quiet=True)
+        lemm = WordNetLemmatizer()
+    except Exception:
+        return tokens
+
+    out: List[str] = []
+    for t in tokens:
+        out.append(lemm.lemmatize(t))  # noun-default; simple and robust
+    return out
+
+
+def normalized_frequencies(counter: Counter, mode: Literal["total", "max"] = "total") -> Dict[str, float]:
+    """Return relative map: by total (sum to 1.0) or by max (max==1.0)."""
+    if not counter:
+        return {}
+    if mode == "max":
+        maxc = max(counter.values())  # safe: counter non-empty here
+        return {tok: cnt / maxc for tok, cnt in counter.items()}
+    # default: total
+    total = sum(counter.values())
+    return {tok: cnt / total for tok, cnt in counter.items()}
+
+
+@dataclass
+class CountConfig:
+    """
+    Word counting configuration:
+    - use_lemmatization: best-effort WordNet lemmatization (English)
+    - top_n: number of rows to show in console
+    - export_csv: optional CSV path
+    - norm_mode: 'total' (sum to 1.0) or 'max' (max==1.0)
+    """
+    use_lemmatization: bool = False
+    top_n: int = 20
+    export_csv: Optional[Path] = None
+    norm_mode: Literal["total", "max"] = "total"  # precise typing
+
+
+def count_with_config(tokens: List[str], cfg: CountConfig) -> List[Tuple[str, int, float]]:
+    """
+    Pipeline: optional lemmatize → count → normalize (total/max) → rows → optional CSV.
+    """
+    proc = safe_lemmatize(tokens) if cfg.use_lemmatization else tokens
+    counter = count_frequencies(proc)
+    rel_map = normalized_frequencies(counter, cfg.norm_mode)
+    rows = to_rows(counter, rel_map)
+    if cfg.export_csv is not None:
+        save_csv(rows, cfg.export_csv)
+    return rows
+
+
+def build_counts_report(rows: List[Tuple[str, int, float]], top_n: int = 20) -> str:
+    """Compact multi-line report with Top-N and vocabulary size."""
+    vocab_size = len(rows)
+    header = format_top_with_rel(rows, n=top_n)
+    return header + f"\n\nVocab size: {vocab_size}"
