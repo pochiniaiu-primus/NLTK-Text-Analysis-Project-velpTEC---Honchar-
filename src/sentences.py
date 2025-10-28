@@ -1,5 +1,7 @@
 from __future__ import annotations
-from typing import List
+from typing import List, Tuple, Literal
+from pathlib import Path
+import csv
 
 # NLTK word tokenizer for counting tokens inside a sentence
 try:
@@ -29,3 +31,29 @@ def sentence_lengths(text: str, language: str = "english") -> List[int]:
         length = sum(1 for t in toks if _is_alphanum(t))
         out.append(length)
     return out
+
+
+def normalize_lengths(lengths: List[int], mode: Literal["max", "total"] = "max") -> List[float]:
+    if not lengths:
+        return []
+    if mode == "total":
+        s = sum(lengths) or 1
+        return [L / s for L in lengths]
+    m = max(lengths) or 1
+    return [L / m for L in lengths]
+
+
+def to_rows(lengths: List[int], rel: List[float]) -> List[Tuple[int, int, float]]:
+    rows: List[Tuple[int, int, float]] = []
+    for i, (L, r) in enumerate(zip(lengths, rel), start=1):
+        rows.append((i, L, r))
+    return rows
+
+
+def save_csv(rows: List[Tuple[int, int, float]], path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["sentence_id", "length", "relative"])
+        for sid, L, r in rows:
+            w.writerow([sid, L, f"{r:.6f}"])
