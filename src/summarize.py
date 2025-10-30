@@ -1,6 +1,6 @@
 from collections import Counter
 from dataclasses import dataclass
-from typing import List, Dict, Tuple, Optional
+from typing import List, Dict, Tuple, Optional, Literal
 
 # Reuse simple tokenization from preprocessing
 from src.preprocessing import tokenize_words_clean, split_sentences, build_stopword_set
@@ -14,7 +14,22 @@ class SummarizeConfig:
     language: str = "english"
     extra_stop: Optional[set[str]] = None
     keep_hyphens: bool = True
-    top_k: int = 5  # how many sentences to keep (simple target)
+    top_k: Optional[int] = 5          # if None → use ratio
+    ratio: Optional[float] = None     # fraction of sentences (0..1)
+    norm_mode: Literal["total", "max"] = "total"  # weighting mode
+    min_sent_chars: int = 25          # filter out too short sentences
+
+
+def _normalize(counter: Counter, mode: str) -> Dict[str, float]:
+    if not counter:
+        return {}
+    if mode == "max":
+        m = max(counter.values())
+        m = m or 1
+        return {tok: cnt / m for tok, cnt in counter.items()}
+    # "total"
+    total = sum(counter.values()) or 1
+    return {tok: cnt / total for tok, cnt in counter.items()}
 
 
 def build_word_freqs(text: str, cfg: SummarizeConfig) -> Dict[str, float]:
@@ -23,14 +38,10 @@ def build_word_freqs(text: str, cfg: SummarizeConfig) -> Dict[str, float]:
     """
     stops = build_stopword_set(cfg.language, cfg.extra_stop)
     tokens = tokenize_words_clean(
-        text,
-        language=cfg.language,
-        stopword_set=stops,
-        keep_hyphens=cfg.keep_hyphens,
+        text, language=cfg.language, stopword_set=stops, keep_hyphens=cfg.keep_hyphens
     )
     counter = Counter(tokens)
-    total = sum(counter.values()) or 1
-    return {tok: cnt / total for tok, cnt in counter.items()}
+    return _normalize(counter, cfg.norm_mode)
 
 
 def score_sentences(text: str, cfg: SummarizeConfig, freqs: Dict[str, float]) -> Tuple[List[str], List[float]]:
@@ -42,6 +53,11 @@ def score_sentences(text: str, cfg: SummarizeConfig, freqs: Dict[str, float]) ->
     scores: List[float] = []
 
     for s in sents:
+        # Optionally skip ultra-short sentences (titles, fragments)
+        if len(s.strip()) < cfg.min_sent_chars:
+            scores.append(0.0)
+            continue
+
         stoks = tokenize_words_clean(
             s, language=cfg.language, stopword_set=stops, keep_hyphens=cfg.keep_hyphens
         )
@@ -51,6 +67,15 @@ def score_sentences(text: str, cfg: SummarizeConfig, freqs: Dict[str, float]) ->
         scores.append(score)
 
     return sents, scores
+
+
+def _decide_k(n_sent: int, top_k: Optional[int], ratio: Optional[float]) -> int:
+    if top_k is not None:
+        return max(1, min(top_k, n_sent))
+    if ratio is not None and ratio > 0:
+        est = int(round(n_sent * ratio))
+        return max(1, min(est, n_sent))
+    return min(5, n_sent)  # sensible default
 
 
 def select_top_k(sentences: List[str], scores: List[float], k: int) -> List[str]:
@@ -65,5 +90,20 @@ def select_top_k(sentences: List[str], scores: List[float], k: int) -> List[str]
     idxs.sort(key=lambda i: (-scores[i], i))
 
     chosen = idxs[:k]
-    chosen.sort()  # restore original order
+    chosen.sort()
     return [sentences[i] for i in chosen]
+
+
+def build_summary_report(n_sent: int, k: int, norm_mode: str) -> str:
+    """
+    Short explanation block for the output.
+    """
+    lines = []
+    lines.append(f"Sentences total: {n_sent}")
+    lines.append(f"Selected: {k}")
+    lines.append(f"Weighting mode: {norm_mode}")
+    lines.append("")
+    lines.append("Note on weighting modes:")
+    lines.append("- total: token weight = count / total_tokens (sums to ~1 over vocab).")
+    lines.append("- max  : token weight = count / max_count (top token gets 1.0).")
+    return "\n".join(lines)
