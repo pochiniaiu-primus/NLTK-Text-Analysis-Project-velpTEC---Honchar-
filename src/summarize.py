@@ -4,28 +4,26 @@ from typing import List, Dict, Tuple, Optional, Literal
 
 # Reuse simple tokenization from preprocessing
 from src.preprocessing import tokenize_words_clean, split_sentences, build_stopword_set
+from src.frequencies import safe_lemmatize  # soft, best-effort lemmatizer
 
 
 @dataclass
 class SummarizeConfig:
-    """
-    Configuration for a tiny extractive summary.
-    """
     language: str = "english"
     extra_stop: Optional[set[str]] = None
-    keep_hyphens: bool = True
-    top_k: Optional[int] = 5          # if None → use ratio
-    ratio: Optional[float] = None     # fraction of sentences (0..1)
-    norm_mode: Literal["total", "max"] = "total"  # weighting mode
-    min_sent_chars: int = 25          # filter out too short sentences
+    keep_hyphens: bool = False
+    top_k: Optional[int] = 5
+    ratio: Optional[float] = None
+    norm_mode: Literal["total", "max"] = "total"
+    min_sent_chars: int = 25
+    use_lemmatization: bool = False  # NEW
 
 
 def _normalize(counter: Counter, mode: str) -> Dict[str, float]:
     if not counter:
         return {}
     if mode == "max":
-        m = max(counter.values())
-        m = m or 1
+        m = max(counter.values()) or 1
         return {tok: cnt / m for tok, cnt in counter.items()}
     # "total"
     total = sum(counter.values()) or 1
@@ -33,13 +31,13 @@ def _normalize(counter: Counter, mode: str) -> Dict[str, float]:
 
 
 def build_word_freqs(text: str, cfg: SummarizeConfig) -> Dict[str, float]:
-    """
-    Build normalized (total) word frequencies for the whole document.
-    """
+    """Build normalized word frequencies for the whole document according to cfg.norm_mode ('total' or 'max')."""
     stops = build_stopword_set(cfg.language, cfg.extra_stop)
     tokens = tokenize_words_clean(
         text, language=cfg.language, stopword_set=stops, keep_hyphens=cfg.keep_hyphens
     )
+    if cfg.use_lemmatization and cfg.language == "english":
+        tokens = safe_lemmatize(tokens, language=cfg.language)
     counter = Counter(tokens)
     return _normalize(counter, cfg.norm_mode)
 
@@ -61,6 +59,9 @@ def score_sentences(text: str, cfg: SummarizeConfig, freqs: Dict[str, float]) ->
         stoks = tokenize_words_clean(
             s, language=cfg.language, stopword_set=stops, keep_hyphens=cfg.keep_hyphens
         )
+        if cfg.use_lemmatization and cfg.language == "english":
+            stoks = safe_lemmatize(stoks, language=cfg.language)
+
         score = 0.0
         for t in stoks:
             score += freqs.get(t, 0.0)
@@ -75,7 +76,7 @@ def _decide_k(n_sent: int, top_k: Optional[int], ratio: Optional[float]) -> int:
     if ratio is not None and ratio > 0:
         est = int(round(n_sent * ratio))
         return max(1, min(est, n_sent))
-    return min(5, n_sent)  # sensible default
+    return min(5, n_sent)
 
 
 def select_top_k(sentences: List[str], scores: List[float], k: int) -> List[str]:
@@ -94,14 +95,12 @@ def select_top_k(sentences: List[str], scores: List[float], k: int) -> List[str]
     return [sentences[i] for i in chosen]
 
 
-def build_summary_report(n_sent: int, k: int, norm_mode: str) -> str:
-    """
-    Short explanation block for the output.
-    """
+def build_summary_report(n_sent: int, k: int, norm_mode: str, use_lemma: bool) -> str:
     lines = []
     lines.append(f"Sentences total: {n_sent}")
     lines.append(f"Selected: {k}")
     lines.append(f"Weighting mode: {norm_mode}")
+    lines.append(f"Lemmatization: {'ON' if use_lemma else 'OFF'}")
     lines.append("")
     lines.append("Note on weighting modes:")
     lines.append("- total: token weight = count / total_tokens (sums to ~1 over vocab).")

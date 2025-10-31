@@ -9,18 +9,20 @@ from src.summarize import (
 def main() -> None:
     root = Path(__file__).resolve().parents[1]
     data_path = root / "data" / "climate_science.txt"
-    out_txt = root / "outputs" / "summary_v2.txt"
+    out_txt = root / "outputs" / "summary_final.txt"
 
     text = read_text(data_path)
 
     cfg = SummarizeConfig(
         language="english",
         extra_stop={"e.g.", "etc.", "figure", "also"},
-        keep_hyphens=True,
-        top_k=None,           # use ratio instead
-        ratio=0.08,           # keep ~8% sentences
-        norm_mode="total",    # or "max"
+        keep_hyphens=False,
+        top_k=6,  # or set None and use ratio
+        ratio=None,
+        norm_mode="total",
+        # use 'total' for proportional weights (sum≈1); switch to 'max' to emphasize top tokens
         min_sent_chars=25,
+        use_lemmatization=True,
     )
 
     freqs = build_word_freqs(text, cfg)
@@ -31,9 +33,9 @@ def main() -> None:
     out_txt.parent.mkdir(parents=True, exist_ok=True)
     out_txt.write_text("\n".join(top), encoding="utf-8")
 
-    print(build_summary_report(len(sents), k, cfg.norm_mode))
+    print(build_summary_report(len(sents), k, cfg.norm_mode, cfg.use_lemmatization))
     print(f"\nSaved summary: {out_txt}\n")
-    print("--- SUMMARY (v2) ---")
+    print("--- SUMMARY (final) ---")
     for i, s in enumerate(top, 1):
         print(f"{i}. {s}")
 
